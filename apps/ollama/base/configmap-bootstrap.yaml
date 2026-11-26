@@ -6,13 +6,21 @@ metadata:
 data:
   bootstrap.sh: |
     #!/bin/sh
-    # Start Ollama in the background
+    set -e
     ollama serve &
-    # Wait for the server to be ready
-    sleep 5
-    # Pull the models needed for QE automation
-    echo "Pulling models..."
-    ollama pull llama3.2
-    ollama pull codellama
-    # Keep the process running
-    wait
+    SERVER_PID=$!
+
+    until ollama list >/dev/null 2>&1; do
+      sleep 2
+    done
+
+    for model in qwen2.5-coder:14b; do
+      if ! ollama list | awk '{print $1}' | grep -qx "$model"; then
+        echo "Pulling $model..."
+        ollama pull "$model"
+      else
+        echo "Model $model already present, skipping pull."
+      fi
+    done
+
+    wait "$SERVER_PID"

@@ -13,7 +13,10 @@ spec:
     - from:
         - podSelector:
             matchLabels:
-              role: qe-runner # Only pods with this label can access Ollama
+              role: qe-runner
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
       ports:
         - protocol: TCP
           port: 11434
