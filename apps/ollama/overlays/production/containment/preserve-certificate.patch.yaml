@@ -1,0 +1,20 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ollama-ingress
+  namespace: qe-infra
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [ollama.biblora.cc]
+      secretName: ollama-tls
+  rules:
+    - host: ollama.biblora.cc
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: ollama-contained-disabled
+                port: {number: 80}

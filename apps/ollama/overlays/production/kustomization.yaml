@@ -1,2 +1,12 @@
 resources:
   - ../../base
+  - proxy/resources.yaml
+configMapGenerator:
+  - name: ollama-auth-proxy-config
+    namespace: qe-infra
+    files:
+      - proxy/nginx.conf
+      - proxy/start.sh
+patches:
+  - path: ingress.patch.yaml
+  - path: network-policy.patch.yaml

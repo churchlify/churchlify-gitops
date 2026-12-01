@@ -1,0 +1,79 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ollama-auth-proxy
+  namespace: qe-infra
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: ollama-auth-proxy}
+  template:
+    metadata:
+      labels: {app: ollama-auth-proxy}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: nginx
+          image: ghcr.io/nginxinc/nginx-unprivileged@sha256:8ff43bb0bd15a960d4cce6bcdfabf97c6aeb29067e3ec401f5d0eb77e66d4f8c
+          command: ["/bin/sh", "/config/start.sh"]
+          ports:
+            - {name: http, containerPort: 8080}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: '1', memory: 256Mi}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: credentials, mountPath: /credentials, readOnly: true}
+            - {name: runtime, mountPath: /runtime}
+      volumes:
+        - name: config
+          configMap: {name: ollama-auth-proxy-config, defaultMode: 0444}
+        - name: credentials
+          secret: {secretName: ollama-auth-credentials, defaultMode: 0440}
+        - name: runtime
+          emptyDir: {medium: Memory, sizeLimit: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ollama-auth-proxy
+  namespace: qe-infra
+spec:
+  type: ClusterIP
+  selector: {app: ollama-auth-proxy}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ollama-auth-proxy-ingress
+  namespace: qe-infra
+spec:
+  podSelector:
+    matchLabels: {app: ollama-auth-proxy}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: ingress-nginx}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: ingress-nginx, app.kubernetes.io/component: controller}
+      ports:
+        - {protocol: TCP, port: 8080}
