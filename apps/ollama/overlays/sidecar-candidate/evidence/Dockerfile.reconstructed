@@ -1,0 +1,7 @@
+# RECONSTRUCTED FROM LOCAL IMAGE HISTORY; NOT THE ORIGINAL BUILD RECIPE.
+# This is evidence only: do not rebuild, publish, or infer reproducibility.
+# Owner must supply the original Dockerfile, locked repositories and provenance.
+FROM ghcr.io/nginx/nginx-unprivileged:alpine-slim
+USER root
+RUN apk upgrade --no-cache
+USER 101:101

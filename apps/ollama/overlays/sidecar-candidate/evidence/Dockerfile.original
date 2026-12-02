@@ -1,0 +1,7 @@
+FROM ghcr.io/nginx/nginx-unprivileged@sha256:fb5a2e7312fbeb24915eae41ed734b0ad0dcb1d58c25fd02087a09f548905c7c
+
+USER root
+
+RUN apk upgrade --no-cache
+
+USER 101:101

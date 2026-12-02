@@ -1,0 +1,4 @@
+resources:
+  - ../../sidecar-candidate
+patches:
+  - path: containment.patch.yaml

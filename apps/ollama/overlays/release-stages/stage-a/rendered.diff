@@ -1,0 +1,20 @@
+--- production
++++ stage-a
+@@ -203,7 +203,7 @@
+   name: ollama-auth-proxy
+   namespace: qe-infra
+ spec:
+-  replicas: 2
++  replicas: 0
+   selector:
+     matchLabels:
+       app: ollama-auth-proxy
+@@ -298,7 +298,7 @@
+       paths:
+       - backend:
+           service:
+-            name: ollama-auth-proxy
++            name: ollama-contained-disabled
+             port:
+               number: 80
+         path: /

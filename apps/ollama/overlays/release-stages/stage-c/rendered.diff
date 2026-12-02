@@ -1,0 +1,11 @@
+--- stage-b
++++ stage-c
+@@ -267,7 +267,7 @@
+       paths:
+       - backend:
+           service:
+-            name: ollama-contained-disabled
++            name: ollama-service
+             port:
+               number: 80
+         path: /

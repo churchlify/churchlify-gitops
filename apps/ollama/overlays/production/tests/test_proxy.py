@@ -2,6 +2,7 @@
 """Disposable Docker integration test; no Kubernetes or real credentials."""
 import http.client
 import http.server
+import argparse
 import os
 import pathlib
 import subprocess
@@ -11,7 +12,6 @@ import time
 import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-IMAGE = 'ghcr.io/nginxinc/nginx-unprivileged@sha256:8ff43bb0bd15a960d4cce6bcdfabf97c6aeb29067e3ec401f5d0eb77e66d4f8c'
 CODEX, MANTU = 'a1' * 32, 'b2' * 32
 calls = []
 
@@ -39,22 +39,31 @@ def request(port, method, path, token=None, body=None, headers=None):
     r = conn.getresponse(); data = r.read(); conn.close()
     return r.status, data
 
-def main():
+def main(image, platform, config_dir):
     backend = http.server.ThreadingHTTPServer(('0.0.0.0', 0), Backend)
     threading.Thread(target=backend.serve_forever, daemon=True).start()
     name = 'ollama-auth-test-' + uuid.uuid4().hex[:12]
+    helper = name + '-backend'
     with tempfile.TemporaryDirectory() as tmp:
         p = pathlib.Path(tmp); os.chmod(p, 0o755)
         for d in ('config', 'credentials', 'runtime'): (p / d).mkdir(mode=0o777)
         os.chmod(p / 'runtime', 0o777)
-        (p / 'config/start.sh').write_text((ROOT / 'proxy/start.sh').read_text())
-        conf = (ROOT / 'proxy/nginx.conf').read_text().replace('ollama-service.qe-infra.svc.cluster.local:80', 'host.docker.internal:' + str(backend.server_port))
+        (p / 'config/start.sh').write_text((config_dir / 'start.sh').read_text())
+        conf = (config_dir / 'nginx.conf').read_text()
+        assert 'proxy_pass http://127.0.0.1:11434;' in conf, 'expected actual sidecar configuration'
         (p / 'config/nginx.conf').write_text(conf)
         for n, v in [('codex', CODEX), ('mantu', MANTU)]: (p / 'credentials' / n).write_text(v)
         volumes = []
         for d in ('config', 'credentials', 'runtime'): volumes += ['-v', str(p / d) + ':/' + d + (':ro' if d != 'runtime' else '')]
         try:
-            docker('run', '-d', '--name', name, '--read-only', '--user', '101:101', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '-p', '127.0.0.1::8080', *volumes, IMAGE, '/bin/sh', '/config/start.sh')
+            docker('run', '-d', '--platform', platform, '--name', name, '--read-only', '--user', '101:101', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '-p', '127.0.0.1::8080', *volumes, image, '/bin/sh', '/config/start.sh')
+            forward = "const n=require('net');n.createServer(s=>{let u=n.connect(+process.argv[1],'host.docker.internal');s.pipe(u).pipe(s);u.on('error',()=>s.destroy());s.on('error',()=>u.destroy())}).listen(11434,'127.0.0.1')"
+            docker('run', '-d', '--name', helper, '--network', 'container:' + name, 'node:22-bookworm-slim', 'node', '-e', forward, str(backend.server_port))
+            for _ in range(50):
+                probe = subprocess.run(['docker','exec',helper,'node','-e',"require('net').connect(11434,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"], capture_output=True)
+                if probe.returncode == 0: break
+                time.sleep(.1)
+            else: raise AssertionError('loopback fixture unavailable')
             port = int(docker('port', name, '8080/tcp').rsplit(':', 1)[1])
             for _ in range(50):
                 try:
@@ -62,7 +71,7 @@ def main():
                 except OSError: time.sleep(.1)
             else:
                 logs = subprocess.run(['docker', 'logs', name], capture_output=True, text=True)
-                diag = subprocess.run(['docker','run','--rm','--read-only','--user','101:101',*volumes,IMAGE,'/bin/sh','-c','nginx -t -c /config/nginx.conf >/dev/null'], capture_output=True, text=True)
+                diag = subprocess.run(['docker','run','--rm','--platform',platform,'--read-only','--user','101:101',*volumes,image,'/bin/sh','-c','nginx -t -c /config/nginx.conf >/dev/null'], capture_output=True, text=True)
                 print(diag.stderr)
                 raise AssertionError('proxy did not start: ' + logs.stdout + logs.stderr)
             docker('exec', name, 'nginx', '-t', '-c', '/config/nginx.conf')
@@ -87,15 +96,21 @@ def main():
             assert CODEX not in logs and MANTU not in logs and 'synthetic prompt' not in logs and 'synthetic-proxy-secret' not in logs
             print('PASS: auth, routes, no backend leakage, stripped credentials, streaming, body limit, backend failure, logs, nginx -t')
         finally:
-            subprocess.run(['docker','rm','-f',name], capture_output=True)
+            subprocess.run(['docker','rm','-f',helper,name], capture_output=True)
             backend.shutdown(); backend.server_close()
         for bad in ('missing', 'malformed', 'duplicate'):
             for n, v in [('codex', CODEX), ('mantu', MANTU)]: (p / 'credentials' / n).write_text(v)
             if bad == 'missing': (p / 'credentials/mantu').unlink()
             elif bad == 'malformed': (p / 'credentials/mantu').write_text('bad')
             else: (p / 'credentials/mantu').write_text(CODEX)
-            r = subprocess.run(['docker','run','--rm','--read-only','--user','101:101',*volumes,IMAGE,'/bin/sh','/config/start.sh'], capture_output=True, timeout=15)
+            r = subprocess.run(['docker','run','--rm','--platform',platform,'--read-only','--user','101:101',*volumes,image,'/bin/sh','/config/start.sh'], capture_output=True, timeout=15)
             assert r.returncode != 0 and CODEX.encode() not in r.stderr
         print('PASS: missing, malformed and duplicate secret fail closed')
 
-if __name__ == '__main__': main()
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--image', required=True, help='exact image reference or digest')
+    parser.add_argument('--platform', required=True, choices=['linux/amd64', 'linux/arm64'])
+    parser.add_argument('--config-dir', type=pathlib.Path, required=True, help='actual sidecar configuration directory')
+    args = parser.parse_args()
+    main(args.image, args.platform, args.config_dir.resolve())

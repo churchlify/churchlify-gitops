@@ -1,0 +1,228 @@
+--- base
++++ sidecar
+@@ -1,5 +1,73 @@
+ apiVersion: v1
+ data:
++  nginx.conf: |-
++    worker_processes 1;
++    pid /runtime/nginx.pid;
++    error_log /dev/stderr crit;
++    events { worker_connections 1024; }
++    http {
++      access_log off;
++      server_tokens off;
++      client_body_temp_path /runtime/client;
++      proxy_temp_path /runtime/proxy;
++      fastcgi_temp_path /runtime/fastcgi;
++      uwsgi_temp_path /runtime/uwsgi;
++      scgi_temp_path /runtime/scgi;
++      include /runtime/auth.conf;
++      map "$request_method:$request_uri:$identity" $allowed {
++        default 0;
++        ~^GET:/v1/models:codex$ 1;
++        ~^POST:/v1/responses:codex$ 1;
++        ~^POST:/v1/chat/completions:codex$ 1;
++        ~^POST:/api/generate:mantu$ 1;
++      }
++      server {
++        listen 8080;
++        client_max_body_size 4m;
++        location = /healthz { access_log off; return 204; }
++        location / {
++          if ($allowed = 0) { return 403; }
++          proxy_pass http://127.0.0.1:11434;
++          proxy_set_header Authorization "";
++          proxy_set_header Proxy-Authorization "";
++          proxy_set_header Host ollama-service.qe-infra.svc.cluster.local;
++          proxy_http_version 1.1;
++          proxy_set_header Connection "";
++          proxy_buffering off;
++          proxy_request_buffering off;
++          proxy_connect_timeout 30s;
++          proxy_read_timeout 300s;
++          proxy_send_timeout 300s;
++          proxy_intercept_errors on;
++          error_page 500 502 503 504 = /_error;
++        }
++        location = /_error { internal; default_type text/plain; return 502 'upstream unavailable\n'; }
++      }
++    }
++  start.sh: |-
++    #!/bin/sh
++    set -eu
++    umask 077
++    for name in codex mantu; do
++      file="/credentials/$name"
++      [ -f "$file" ] || { echo 'Invalid credential configuration' >&2; exit 1; }
++      [ "$(wc -c < "$file" | tr -d ' ')" = 64 ] || { echo 'Invalid credential configuration' >&2; exit 1; }
++      LC_ALL=C grep -Eq '^[0-9a-f]{64}$' "$file" || { echo 'Invalid credential configuration' >&2; exit 1; }
++    done
++    codex=$(cat /credentials/codex)
++    mantu=$(cat /credentials/mantu)
++    [ "$codex" != "$mantu" ] || { echo 'Invalid credential configuration' >&2; exit 1; }
++    printf 'map $http_authorization $identity { default ""; ~^Bearer\\ %s$ codex; ~^Bearer\\ %s$ mantu; }\n' "$codex" "$mantu" > /runtime/auth.conf
++    unset codex mantu
++    nginx -t -c /config/nginx.conf >/dev/null 2>&1 || { echo 'NGINX configuration invalid' >&2; exit 1; }
++    exec nginx -c /config/nginx.conf -g 'daemon off;'
++kind: ConfigMap
++metadata:
++  name: ollama-auth-sidecar-config-c8htd82m44
++  namespace: qe-infra
++---
++apiVersion: v1
++data:
+   bootstrap.sh: |
+     #!/bin/sh
+     set -e
+@@ -34,7 +102,7 @@
+   ports:
+   - port: 80
+     protocol: TCP
+-    targetPort: 11434
++    targetPort: 8080
+   selector:
+     app: ollama
+ ---
+@@ -67,13 +135,14 @@
+       labels:
+         app: ollama
+     spec:
++      automountServiceAccountToken: false
+       containers:
+       - command:
+         - /bin/sh
+         - /mnt/scripts/bootstrap.sh
+         env:
+         - name: OLLAMA_HOST
+-          value: 0.0.0.0
++          value: 127.0.0.1:11434
+         - name: OLLAMA_CONTEXT_LENGTH
+           value: "32768"
+         - name: OLLAMA_FLASH_ATTENTION
+@@ -86,7 +155,8 @@
+           value: "1"
+         - name: OLLAMA_KEEP_ALIVE
+           value: 24h
+-        image: ollama/ollama:latest
++        image: docker.io/ollama/ollama@sha256:1cabd20e1762a7a8444bf4a7110b346d923cd77ab6c97c984434140638c913ec
++        imagePullPolicy: IfNotPresent
+         name: ollama
+         ports:
+         - containerPort: 11434
+@@ -99,6 +169,53 @@
+           name: ollama-storage
+         - mountPath: /mnt/scripts
+           name: scripts
++      - command:
++        - /bin/sh
++        - /config/start.sh
++        image: ghcr.io/agogos-llc/ollama-auth-proxy@sha256:ccc75f132aa2ae63ad35ef019336067a6bdc8137e087f9ee84e576bcd605d1ae
++        imagePullPolicy: IfNotPresent
++        livenessProbe:
++          httpGet:
++            path: /healthz
++            port: proxy
++          periodSeconds: 10
++        name: ollama-auth-proxy
++        ports:
++        - containerPort: 8080
++          name: proxy
++          protocol: TCP
++        readinessProbe:
++          httpGet:
++            path: /healthz
++            port: proxy
++          periodSeconds: 5
++        resources:
++          limits:
++            cpu: "1"
++            memory: 256Mi
++          requests:
++            cpu: 50m
++            memory: 64Mi
++        securityContext:
++          allowPrivilegeEscalation: false
++          capabilities:
++            drop:
++            - ALL
++          readOnlyRootFilesystem: true
++          runAsGroup: 101
++          runAsNonRoot: true
++          runAsUser: 101
++          seccompProfile:
++            type: RuntimeDefault
++        volumeMounts:
++        - mountPath: /config
++          name: auth-config
++          readOnly: true
++        - mountPath: /credentials
++          name: auth-credentials
++          readOnly: true
++        - mountPath: /runtime
++          name: auth-runtime
+       nodeSelector:
+         kubernetes.io/hostname: k8s-gpu-node
+       tolerations:
+@@ -107,6 +224,18 @@
+         operator: Equal
+         value: gpu
+       volumes:
++      - configMap:
++          defaultMode: 292
++          name: ollama-auth-sidecar-config-c8htd82m44
++        name: auth-config
++      - name: auth-credentials
++        secret:
++          defaultMode: 292
++          secretName: ollama-auth-credentials
++      - emptyDir:
++          medium: Memory
++          sizeLimit: 64Mi
++        name: auth-runtime
+       - name: ollama-storage
+         persistentVolumeClaim:
+           claimName: ollama-pvc
+@@ -121,12 +250,17 @@
+   annotations:
+     cert-manager.io/cluster-issuer: letsencrypt-prod
+     kubernetes.io/ingress.class: nginx
+-    nginx.ingress.kubernetes.io/proxy-connect-timeout: "300"
++    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
++    nginx.ingress.kubernetes.io/proxy-body-size: 4m
++    nginx.ingress.kubernetes.io/proxy-buffering: "off"
++    nginx.ingress.kubernetes.io/proxy-connect-timeout: "30"
+     nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+     nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
++    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+   name: ollama-ingress
+   namespace: qe-infra
+ spec:
++  ingressClassName: nginx
+   rules:
+   - host: ollama.biblora.cc
+     http:
+@@ -138,6 +272,10 @@
+               number: 80
+         path: /
+         pathType: Prefix
++  tls:
++  - hosts:
++    - ollama.biblora.cc
++    secretName: ollama-tls
+ ---
+ apiVersion: networking.k8s.io/v1
+ kind: NetworkPolicy
+@@ -153,8 +291,12 @@
+     - namespaceSelector:
+         matchLabels:
+           kubernetes.io/metadata.name: ingress-nginx
++      podSelector:
++        matchLabels:
++          app.kubernetes.io/component: controller
++          app.kubernetes.io/name: ingress-nginx
+     ports:
+-    - port: 11434
++    - port: 8080
+       protocol: TCP
+   podSelector:
+     matchLabels:

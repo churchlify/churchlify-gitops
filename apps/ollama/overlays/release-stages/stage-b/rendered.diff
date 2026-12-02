@@ -1,0 +1,237 @@
+--- stage-a
++++ stage-b
+@@ -27,7 +27,7 @@
+         location = /healthz { access_log off; return 204; }
+         location / {
+           if ($allowed = 0) { return 403; }
+-          proxy_pass http://ollama-service.qe-infra.svc.cluster.local:80;
++          proxy_pass http://127.0.0.1:11434;
+           proxy_set_header Authorization "";
+           proxy_set_header Proxy-Authorization "";
+           proxy_set_header Host ollama-service.qe-infra.svc.cluster.local;
+@@ -63,7 +63,7 @@
+     exec nginx -c /config/nginx.conf -g 'daemon off;'
+ kind: ConfigMap
+ metadata:
+-  name: ollama-auth-proxy-config-92dt28ghc4
++  name: ollama-auth-sidecar-config-c8htd82m44
+   namespace: qe-infra
+ ---
+ apiVersion: v1
+@@ -96,27 +96,13 @@
+ apiVersion: v1
+ kind: Service
+ metadata:
+-  name: ollama-auth-proxy
+-  namespace: qe-infra
+-spec:
+-  ports:
+-  - name: http
+-    port: 80
+-    targetPort: http
+-  selector:
+-    app: ollama-auth-proxy
+-  type: ClusterIP
+----
+-apiVersion: v1
+-kind: Service
+-metadata:
+   name: ollama-service
+   namespace: qe-infra
+ spec:
+   ports:
+   - port: 80
+     protocol: TCP
+-    targetPort: 11434
++    targetPort: 8080
+   selector:
+     app: ollama
+ ---
+@@ -149,13 +135,14 @@
+       labels:
+         app: ollama
+     spec:
++      automountServiceAccountToken: false
+       containers:
+       - command:
+         - /bin/sh
+         - /mnt/scripts/bootstrap.sh
+         env:
+         - name: OLLAMA_HOST
+-          value: 0.0.0.0
++          value: 127.0.0.1:11434
+         - name: OLLAMA_CONTEXT_LENGTH
+           value: "32768"
+         - name: OLLAMA_FLASH_ATTENTION
+@@ -168,7 +155,8 @@
+           value: "1"
+         - name: OLLAMA_KEEP_ALIVE
+           value: 24h
+-        image: ollama/ollama:latest
++        image: docker.io/ollama/ollama@sha256:1cabd20e1762a7a8444bf4a7110b346d923cd77ab6c97c984434140638c913ec
++        imagePullPolicy: IfNotPresent
+         name: ollama
+         ports:
+         - containerPort: 11434
+@@ -181,56 +169,25 @@
+           name: ollama-storage
+         - mountPath: /mnt/scripts
+           name: scripts
+-      nodeSelector:
+-        kubernetes.io/hostname: k8s-gpu-node
+-      tolerations:
+-      - effect: NoSchedule
+-        key: dedicated
+-        operator: Equal
+-        value: gpu
+-      volumes:
+-      - name: ollama-storage
+-        persistentVolumeClaim:
+-          claimName: ollama-pvc
+-      - configMap:
+-          defaultMode: 493
+-          name: ollama-bootstrap
+-        name: scripts
+----
+-apiVersion: apps/v1
+-kind: Deployment
+-metadata:
+-  name: ollama-auth-proxy
+-  namespace: qe-infra
+-spec:
+-  replicas: 0
+-  selector:
+-    matchLabels:
+-      app: ollama-auth-proxy
+-  template:
+-    metadata:
+-      labels:
+-        app: ollama-auth-proxy
+-    spec:
+-      automountServiceAccountToken: false
+-      containers:
+       - command:
+         - /bin/sh
+         - /config/start.sh
+-        image: ghcr.io/nginxinc/nginx-unprivileged@sha256:8ff43bb0bd15a960d4cce6bcdfabf97c6aeb29067e3ec401f5d0eb77e66d4f8c
++        image: ghcr.io/agogos-llc/ollama-auth-proxy@sha256:ccc75f132aa2ae63ad35ef019336067a6bdc8137e087f9ee84e576bcd605d1ae
++        imagePullPolicy: IfNotPresent
+         livenessProbe:
+           httpGet:
+             path: /healthz
+-            port: http
++            port: proxy
+           periodSeconds: 10
+-        name: nginx
++        name: ollama-auth-proxy
+         ports:
+         - containerPort: 8080
+-          name: http
++          name: proxy
++          protocol: TCP
+         readinessProbe:
+           httpGet:
+             path: /healthz
+-            port: http
++            port: proxy
+           periodSeconds: 5
+         resources:
+           limits:
+@@ -245,35 +202,47 @@
+             drop:
+             - ALL
+           readOnlyRootFilesystem: true
++          runAsGroup: 101
++          runAsNonRoot: true
++          runAsUser: 101
++          seccompProfile:
++            type: RuntimeDefault
+         volumeMounts:
+         - mountPath: /config
+-          name: config
++          name: auth-config
+           readOnly: true
+         - mountPath: /credentials
+-          name: credentials
++          name: auth-credentials
+           readOnly: true
+         - mountPath: /runtime
+-          name: runtime
+-      securityContext:
+-        fsGroup: 101
+-        runAsGroup: 101
+-        runAsNonRoot: true
+-        runAsUser: 101
+-        seccompProfile:
+-          type: RuntimeDefault
++          name: auth-runtime
++      nodeSelector:
++        kubernetes.io/hostname: k8s-gpu-node
++      tolerations:
++      - effect: NoSchedule
++        key: dedicated
++        operator: Equal
++        value: gpu
+       volumes:
+       - configMap:
+           defaultMode: 292
+-          name: ollama-auth-proxy-config-92dt28ghc4
+-        name: config
+-      - name: credentials
++          name: ollama-auth-sidecar-config-c8htd82m44
++        name: auth-config
++      - name: auth-credentials
+         secret:
+-          defaultMode: 288
++          defaultMode: 292
+           secretName: ollama-auth-credentials
+       - emptyDir:
+           medium: Memory
+           sizeLimit: 64Mi
+-        name: runtime
++        name: auth-runtime
++      - name: ollama-storage
++        persistentVolumeClaim:
++          claimName: ollama-pvc
++      - configMap:
++          defaultMode: 493
++          name: ollama-bootstrap
++        name: scripts
+ ---
+ apiVersion: networking.k8s.io/v1
+ kind: Ingress
+@@ -319,26 +288,6 @@
+     - podSelector:
+         matchLabels:
+           role: qe-runner
+-    - podSelector:
+-        matchLabels:
+-          app: ollama-auth-proxy
+-    ports:
+-    - port: 11434
+-      protocol: TCP
+-  podSelector:
+-    matchLabels:
+-      app: ollama
+-  policyTypes:
+-  - Ingress
+----
+-apiVersion: networking.k8s.io/v1
+-kind: NetworkPolicy
+-metadata:
+-  name: ollama-auth-proxy-ingress
+-  namespace: qe-infra
+-spec:
+-  ingress:
+-  - from:
+     - namespaceSelector:
+         matchLabels:
+           kubernetes.io/metadata.name: ingress-nginx
+@@ -351,6 +300,6 @@
+       protocol: TCP
+   podSelector:
+     matchLabels:
+-      app: ollama-auth-proxy
++      app: ollama
+   policyTypes:
+   - Ingress

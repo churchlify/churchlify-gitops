@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ollama
+  namespace: qe-infra
+spec:
+  template:
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: ollama
+          image: docker.io/ollama/ollama@sha256:1cabd20e1762a7a8444bf4a7110b346d923cd77ab6c97c984434140638c913ec
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: OLLAMA_HOST
+              value: 127.0.0.1:11434
+        - name: ollama-auth-proxy
+          image: ghcr.io/agogos-llc/ollama-auth-proxy@sha256:ccc75f132aa2ae63ad35ef019336067a6bdc8137e087f9ee84e576bcd605d1ae
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "/config/start.sh"]
+          ports:
+            - {name: proxy, containerPort: 8080, protocol: TCP}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 101
+            runAsGroup: 101
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: '1', memory: 256Mi}
+          readinessProbe:
+            httpGet: {path: /healthz, port: proxy}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: proxy}
+            periodSeconds: 10
+          volumeMounts:
+            - {name: auth-config, mountPath: /config, readOnly: true}
+            - {name: auth-credentials, mountPath: /credentials, readOnly: true}
+            - {name: auth-runtime, mountPath: /runtime}
+      volumes:
+        - name: auth-config
+          configMap: {name: ollama-auth-sidecar-config, defaultMode: 0444}
+        - name: auth-credentials
+          secret: {secretName: ollama-auth-credentials, defaultMode: 0444}
+        - name: auth-runtime
+          emptyDir: {medium: Memory, sizeLimit: 64Mi}

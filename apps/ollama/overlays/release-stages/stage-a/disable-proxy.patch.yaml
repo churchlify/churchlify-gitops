@@ -1,0 +1,7 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ollama-auth-proxy
+  namespace: qe-infra
+spec:
+  replicas: 0

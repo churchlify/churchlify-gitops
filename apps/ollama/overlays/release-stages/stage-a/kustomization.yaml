@@ -1,0 +1,5 @@
+resources:
+  - ../../production
+patches:
+  - path: containment.patch.yaml
+  - path: disable-proxy.patch.yaml

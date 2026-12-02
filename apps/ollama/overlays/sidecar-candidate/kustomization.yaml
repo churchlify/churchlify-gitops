@@ -1,0 +1,13 @@
+resources:
+  - ../../base
+configMapGenerator:
+  - name: ollama-auth-sidecar-config
+    namespace: qe-infra
+    files:
+      - nginx.conf
+      - start.sh
+patches:
+  - path: deployment.patch.yaml
+  - path: service.patch.yaml
+  - path: ingress.patch.yaml
+  - path: network-policy.patch.yaml
