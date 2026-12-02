@@ -9,7 +9,7 @@ spec:
     # Replace with your actual Git repository URL
     repoURL: "https://github.com/churchlify/churchlify-gitops.git"
     targetRevision: HEAD
-    path: apps/ollama/overlays/release-stages/stage-b # The folder where you saved the manifests
+    path: apps/ollama/overlays/release-stages/stage-c # The folder where you saved the manifests
   destination:
     server: "https://kubernetes.default.svc"
     namespace: qe-infra
