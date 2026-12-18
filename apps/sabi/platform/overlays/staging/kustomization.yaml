@@ -1,0 +1,31 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: sabi-staging
+
+resources:
+  - ../../base
+  - namespace.yaml
+  - network-policies.yaml
+  - postgres.yaml
+  - redis.yaml
+  # ingress.yaml is intentionally not rendered until staff-only access is verified.
+
+patches:
+  - path: platform-config.patch.yaml
+
+# Immutable references from Sabi publication run 50211782639.
+# Source: a134a45d7dd80b704ce01d4ef1bf2d024ff5d029
+images:
+  - name: ghcr.io/agogos-llc/sabi-api
+    newName: ghcr.io/agogos-llc/sabi-api
+    digest: sha256:becad1fad5dd1473acffe937e377a000ce1dc8fd2ba538d039ac19677e69ca7d
+  - name: ghcr.io/agogos-llc/sabi-worker
+    newName: ghcr.io/agogos-llc/sabi-worker
+    digest: sha256:dbb115389a2aeeb644469ce976599181fad045e16a1f89aeeb0948c621015398
+  - name: ghcr.io/agogos-llc/sabi-migration
+    newName: ghcr.io/agogos-llc/sabi-migration
+    digest: sha256:3c6d2ae257aac8a2a82430947cef6c339e48d996c00823a09589a07236507232
+  - name: ghcr.io/agogos-llc/sabi-admin-web
+    newName: ghcr.io/agogos-llc/sabi-admin-web
+    digest: sha256:93fe980c3fa8688b9736b516b6b29a19a9e891dd51064887f9a3241d4c945c02

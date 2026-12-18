@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sabi-platform-config
+data:
+  BUILD_SHA: a134a45d7dd80b704ce01d4ef1bf2d024ff5d029
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sabi-worker-config
+data:
+  INVITATION_ACCEPT_URL: https://sabi-staging.churchlify.com/invitations/accept

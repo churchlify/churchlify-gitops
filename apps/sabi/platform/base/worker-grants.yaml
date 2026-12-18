@@ -1,0 +1,62 @@
+# Applies Sabi's infrastructure/staging/worker-grants.sql (copied unchanged into
+# sql/) after every migration, then refuses to finish unless the media gate is off.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sabi-worker-grants
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+    argocd.argoproj.io/sync-wave: "0"
+  labels:
+    app.kubernetes.io/component: worker-grants
+    app.kubernetes.io/name: sabi-platform
+spec:
+  activeDeadlineSeconds: 180
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: worker-grants
+        app.kubernetes.io/name: sabi-platform
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      serviceAccountName: sabi-datastore
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: worker-grants
+          image: postgres@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: PGHOST, value: sabi-postgres }
+            - { name: PGUSER, value: postgres }
+            - { name: PGDATABASE, value: sabi_alpha }
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: sabi-postgres, key: POSTGRES_PASSWORD } }
+          command: ["/bin/sh", "-ceu"]
+          args:
+            - |
+              psql -X -v ON_ERROR_STOP=1 --quiet -f /sql/worker-grants.sql
+              gate="$(psql -X -Atqc 'select public.w6b_media_gate_open()')"
+              if [ "$gate" != "f" ]; then echo "media gate is not closed" >&2; exit 1; fi
+              echo "worker grants applied; media gate closed"
+          resources:
+            requests: { cpu: 25m, memory: 32Mi }
+            limits: { cpu: 100m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - { name: sql, mountPath: /sql, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: sql
+          configMap: { name: sabi-sql, items: [{ key: worker-grants.sql, path: worker-grants.sql }] }
+        - { name: tmp, emptyDir: {} }

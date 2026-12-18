@@ -1,0 +1,66 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sabi-worker
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  labels:
+    app.kubernetes.io/component: worker
+    app.kubernetes.io/name: sabi-platform
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy: { type: Recreate }
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: worker
+      app.kubernetes.io/name: sabi-platform
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: worker
+        app.kubernetes.io/name: sabi-platform
+    spec:
+      automountServiceAccountToken: false
+      serviceAccountName: sabi-worker
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: worker
+          image: ghcr.io/agogos-llc/sabi-worker:unpromoted
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: { name: sabi-platform-config }
+            - configMapRef: { name: sabi-worker-config }
+            - secretRef: { name: sabi-worker-runtime }
+          # Checks connectivity and the role privileges; it does not prove delivery.
+          readinessProbe:
+            exec: { command: ["/nodejs/bin/node", "/app/dist/worker-readiness.js"] }
+            initialDelaySeconds: 10
+            failureThreshold: 6
+            periodSeconds: 15
+            timeoutSeconds: 8
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { cpu: "1", memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sabi-worker-config
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+data:
+  INVITATION_ACCEPT_URL: https://platform.invalid/invitations/accept

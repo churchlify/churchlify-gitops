@@ -1,0 +1,25 @@
+# Manual sync only: no automated policy. Registering this Application (via
+# platform-root) deploys nothing until someone syncs it in Argo CD.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: sabi-platform-staging
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  labels:
+    app.kubernetes.io/name: sabi-platform
+    app.kubernetes.io/part-of: sabi
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/churchlify/churchlify-gitops.git
+    path: apps/sabi/platform/overlays/staging
+    targetRevision: main
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: sabi-staging
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true
+      - PruneLast=true
