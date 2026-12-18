@@ -9,7 +9,7 @@ resources:
   - network-policies.yaml
   - postgres.yaml
   - redis.yaml
-  # ingress.yaml is intentionally not rendered until staff-only access is verified.
+  - ingress.yaml
 
 patches:
   - path: platform-config.patch.yaml

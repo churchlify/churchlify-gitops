@@ -1,0 +1,36 @@
+# One host: Admin Web at /, the API at /api/v1 (same origin, so no CORS).
+# /health, /readyz and /api/docs are deliberately not routed to the API.
+# Staff alpha admission is enforced by the closed staging identity project and
+# API authorization. The sign-in page is public; this is not an edge allowlist.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sabi-platform
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    acme.cert-manager.io/http01-edit-in-place: "false"
+    nginx.ingress.kubernetes.io/limit-burst: "40"
+    nginx.ingress.kubernetes.io/limit-rps: "20"
+    nginx.ingress.kubernetes.io/proxy-body-size: "1m"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "5"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "65"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "65"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [sabi-staging.churchlify.com]
+      secretName: sabi-platform-tls
+  rules:
+    - host: sabi-staging.churchlify.com
+      http:
+        paths:
+          - path: /api/v1
+            pathType: Prefix
+            backend:
+              service: { name: sabi-api, port: { name: http } }
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: sabi-web, port: { name: http } }
