@@ -19,12 +19,15 @@ spec:
         kubernetes.io/hostname: k8s-worker-01
       containers:
         - name: minio
-          image: quay.io/minio/minio:latest
-          imagePullPolicy: IfNotPresent
+          image: docker.io/pgsty/silo:latest
+          imagePullPolicy: Always
           command:
-            - /bin/sh
-            - -c
-            - minio server /data --console-address ":9001"
+            - /usr/bin/silo
+          args:
+            - server
+            - /data
+            - --console-address
+            - ":9001"
           ports:
             - containerPort: 9000
             - containerPort: 9001
