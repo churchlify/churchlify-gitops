@@ -25,7 +25,7 @@ images:
     digest: sha256:dbb115389a2aeeb644469ce976599181fad045e16a1f89aeeb0948c621015398
   - name: ghcr.io/agogos-llc/sabi-migration
     newName: ghcr.io/agogos-llc/sabi-migration
-    digest: sha256:3c6d2ae257aac8a2a82430947cef6c339e48d996c00823a09589a07236507232
+    digest: sha256:10797d3bbb27a5c9775e65e48f30bb2989f0a1a50e7b4efa1ae03f8ac3f5598f
   - name: ghcr.io/agogos-llc/sabi-admin-web
     newName: ghcr.io/agogos-llc/sabi-admin-web
     # Admin Web only: publication run 50361058196 (88a093a).
