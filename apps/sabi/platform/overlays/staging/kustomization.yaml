@@ -19,7 +19,7 @@ patches:
 images:
   - name: ghcr.io/agogos-llc/sabi-api
     newName: ghcr.io/agogos-llc/sabi-api
-    digest: sha256:becad1fad5dd1473acffe937e377a000ce1dc8fd2ba538d039ac19677e69ca7d
+    digest: sha256:8f41eaf6d9cbd5af09b15e442198aad64343777e9005a366e2308a94478b3fbb
   - name: ghcr.io/agogos-llc/sabi-worker
     newName: ghcr.io/agogos-llc/sabi-worker
     digest: sha256:dbb115389a2aeeb644469ce976599181fad045e16a1f89aeeb0948c621015398
